@@ -56,13 +56,13 @@ const loginUser = async (req, res) => {
 
         return res.status(200).cookie("accessToken", accessToken, {
             httpOnly: true,
-            secure: false,
-            sameSite: 'lax',
+            secure: true,
+            sameSite: 'none',
             maxAge: 15 * 60 * 1000 // 900000 ms
         }).cookie("refreshToken", refreshToken, {
             httpOnly: true,
-            secure: false,
-            sameSite: 'lax',
+            secure: true,
+            sameSite: 'none',
             maxAge: 10 * 24 * 60 * 60 * 1000 // refresh token
         }).json({ message: 'Login successful' });
     } catch (error) {
