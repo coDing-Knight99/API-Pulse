@@ -1,8 +1,7 @@
 import Log from "../models/Log.js";
 import crypto from "crypto";
-import redis from "../Redis.js";
+import redis from '../db/Redis.js';
 const LogController = async(req,res,next)=>{
-    console.log("Logging request...\n \n");
     const request_id = crypto.randomUUID();
     const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
     const method = req.method;
@@ -55,9 +54,7 @@ const getUserLogs = async (req, res) => {
 
 const getServiceLogs = async (req,res) =>{
     try{
-        console.log('Getting Service Logs')
         const serviceName=req.params.service_name;
-        console.log(serviceName)
         const logs=await Log.find({serviceName:serviceName ,user_id:req.user._id}).limit(10).sort({timestamp:-1})
         res.status(200).json({logs});
     }

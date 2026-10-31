@@ -1,7 +1,6 @@
 import redis from '../db/Redis.js';
 const ipRateLimiter = async(req,res,next)    => { 
     try{
-        console.log("Applying IP rate limiter...\n \n");
         req.startTime = Date.now();
     const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
     const key = `ip:${ip}`;

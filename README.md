@@ -1,268 +1,247 @@
 # API-Pulse
 
-API-Pulse is a Node.js API gateway and API management backend. It lets users register upstream microservices, generate API keys, route traffic through a protected gateway, apply Redis-backed rate limits, collect request logs, and expose operational analytics for users, services, and API keys.
+API-Pulse is a Node.js API gateway and API-management backend. Authenticated users can register upstream services, create API keys, route requests through the gateway, apply Redis-backed rate limits, and inspect request logs and operational metrics.
 
 ## Features
 
-- User registration, login, logout, and JWT cookie authentication
-- API key creation, listing, and revocation
-- Per-user service registration and service lookup
-- Gateway proxy endpoint for registered services
-- API-key and IP-based rate limiting with Redis
-- Request logging through a Redis queue and MongoDB log storage
-- Redis-backed metrics for requests, latency, errors, status codes, and rate limits
-- Sandbox endpoint for testing external HTTP requests
-- Docker support for the backend and Redis
+- Registration, login, logout, access tokens, and refresh-token rotation
+- HTTP-only authentication cookies
+- User-owned upstream service registration and management
+- API-key creation, listing, and revocation
+- Gateway proxying for registered services
+- IP- and API-key-based rate limiting with Redis
+- Redis-backed request metrics and request-log queue
+- MongoDB persistence for users, services, API keys, logs, and sandbox history
+- Sandbox HTTP-request endpoint and health check
+- Docker support for the API and Redis
 
-## Tech Stack
+## Stack
 
-- **Runtime:** Node.js with ES modules
-- **Server:** Express
-- **Proxy:** `http-proxy-middleware`
-- **Database:** MongoDB with Mongoose
-- **Cache / queue / metrics:** Redis with ioredis
-- **Authentication:** JWT, bcrypt, HTTP-only cookies
-- **HTTP client:** Axios
-- **Deployment:** Docker and Docker Compose
+- Node.js (ES modules) and Express 5
+- MongoDB with Mongoose
+- Redis with ioredis
+- JSON Web Tokens, bcrypt, cookie-parser, and CORS
+- `http-proxy-middleware`
+- Axios
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    Client[Client / Frontend] --> Gateway[Express Gateway]
-
-    Gateway --> Auth[JWT Auth]
-    Gateway --> Management[Management APIs]
-    Gateway --> ProxyPath["/service/:service_name"]
+    Client["Frontend / API client"] --> Gateway["Express gateway"]
+    Gateway --> Auth["Cookie JWT authentication"]
+    Gateway --> Management["Management APIs"]
+    Gateway --> Proxy["/service/:service_name"]
 
     Management --> Mongo[(MongoDB)]
     Management --> Redis[(Redis)]
 
-    ProxyPath --> Aggregation[Metrics Aggregation]
-    Aggregation --> APIKeyAuth[API Key Auth]
-    APIKeyAuth --> ServiceAuth[Service Auth]
-    ServiceAuth --> IPRateLimit[IP Rate Limiter]
-    IPRateLimit --> KeyRateLimit[API Key Rate Limiter]
-    KeyRateLimit --> LogQueue[Log Queue]
-    LogQueue --> Upstream[Registered Upstream Service]
+    Proxy --> KeyAuth["API-key authentication"]
+    KeyAuth --> ServiceAuth["Service authorization"]
+    ServiceAuth --> Limits["IP and API-key rate limits"]
+    Limits --> Queue["Redis log queue"]
+    Queue --> Upstream["Registered upstream service"]
 
-    Aggregation --> Redis
-    IPRateLimit --> Redis
-    KeyRateLimit --> Redis
-    LogQueue --> Redis
-
-    Worker[Log Worker] --> Redis
+    Limits --> Redis
+    Queue --> Redis
+    Worker["Log worker"] --> Redis
     Worker --> Mongo
 ```
 
-The main entry point is `gateway-service/index.js`. It creates the Express app, connects to MongoDB, starts the background log worker, registers management routes, and mounts the gateway proxy route at:
-
-```text
-/service/:service_name
-```
-
-Traffic sent to that route is resolved against the authenticated user's registered service records. After the service is found, the gateway rewrites the path and forwards the request to the service URL stored in MongoDB.
-
-## Request Flow
-
-For proxied API traffic, the middleware chain is:
-
-1. `aggregation` attaches response-finish metrics collection.
-2. `keyauth` validates the `x-api-key` header against hashed API keys in MongoDB.
-3. `serviceauth` verifies that the requested service belongs to the API key owner.
-4. `ipRateLimiter` tracks per-IP request counts in Redis.
-5. `apikeyRateLimiter` tracks per-key request counts in Redis.
-6. `LogController` pushes request metadata into a Redis log queue.
-7. `http-proxy-middleware` forwards the request to the upstream service.
-
-The log worker in `gateway-service/worker.js` periodically drains `queue:logs` from Redis and writes batches into the `Log` MongoDB collection.
-
-## Project Structure
+## Project structure
 
 ```text
 API-Pulse/
 ├── gateway-service/
-│   ├── index.js                         # Express app, routes, proxy setup
-│   ├── worker.js                        # Redis log queue flusher
+│   ├── index.js                       # Express app, routes, CORS, gateway proxy
+│   ├── worker.js                      # Flushes Redis log queue to MongoDB
+│   ├── controllers/
+│   │   ├── analytics.controller.js    # Metrics endpoints
+│   │   ├── api.controller.js          # API-key endpoints
+│   │   ├── log.controller.js          # Log endpoints
+│   │   ├── microservice.controller.js # Service-management endpoints
+│   │   ├── sandbox.controller.js      # Sandbox and history endpoints
+│   │   └── user.controller.js         # Authentication and token refresh
 │   ├── db/
-│   │   ├── connectDB.js                 # MongoDB connection
-│   │   ├── Redis.js                     # Redis client
-│   │   ├── controllers/                 # Route handlers
-│   │   ├── middlewares/                 # Auth, service auth, aggregation
-│   │   └── models/                      # Mongoose models
-│   ├── middlewares/                     # Gateway auth, logging, rate limits
-│   ├── micro-services/                  # Example upstream service
-│   └── routes/routes.json               # Example static service config
-├── docker-compose.yml                   # Backend + Redis
-├── Dockerfile                           # Backend image
-├── package.json                         # Scripts and dependencies
-└── testredis.js                         # Redis connectivity test
+│   │   ├── connectDB.js               # MongoDB connection
+│   │   └── Redis.js                   # Redis client
+│   ├── middlewares/
+│   │   ├── auth.middleware.js         # Access-token validation
+│   │   ├── aggregation.js             # Request metrics collection
+│   │   ├── keyauth.js                 # API-key validation
+│   │   ├── serviceauth.js             # Service ownership validation
+│   │   ├── ipRateLimiter.js
+│   │   ├── apikeyRateLimiter.js
+│   │   └── Logger.js
+│   ├── models/                        # Mongoose models
+│   ├── micro-services/user-service.js # Example upstream service
+│   └── routes/routes.json             # Example static configuration
+├── Dockerfile
+├── docker-compose.yml                 # API + Redis for local Docker use
+├── package.json
+└── testredis.js
 ```
 
-## Data Model Overview
+## Authentication and session renewal
 
-- `User`: stores user credentials, refresh token, and JWT helper methods.
-- `Service`: stores a user's registered upstream service name and URL.
-- `apikey`: stores hashed API keys, tier, owner, active state, and request count.
-- `Log`: stores request logs flushed from the Redis queue.
-- `RequestHistory`: stores sandbox request history for each user.
+`POST /login` sets two persistent HTTP-only cookies:
 
-## API Overview
+| Cookie | Purpose | Lifetime |
+| --- | --- | --- |
+| `accessToken` | Authorizes protected API endpoints | 15 minutes |
+| `refreshToken` | Renews an expired access token and is rotated on use | 10 days |
+
+The refresh token is also stored on the user document. `POST /refreshTokens` validates the refresh token, issues a new pair, and replaces the stored refresh token. `POST /logout` clears both cookies and removes the stored refresh token. Cookie options currently differ between login, refresh, and logout; see the production-readiness notes below.
+
+### Frontend requirements
+
+Every browser request that relies on cookie authentication must include credentials. For example:
+
+```js
+// fetch
+fetch(`${API_URL}/refreshTokens`, { method: 'POST', credentials: 'include' });
+
+// Axios
+axios.post(`${API_URL}/refreshTokens`, {}, { withCredentials: true });
+```
+
+On application startup or before a protected-route redirect, call `/refreshTokens` and wait for its result. Redirect to login only after it returns an authentication failure. Calling `/loginstatus` alone will not renew an expired access token.
+
+### Render / production troubleshooting
+
+This is not inherently Render-specific: cookies persist across a browser restart only when the browser accepts them and sends them back to the API. The app enables credentialed CORS and `trust proxy`, but cookie settings are inconsistent: login uses `secure: false` and `sameSite: 'lax'`, while refresh and logout use `secure: true` and `sameSite: 'none'`. Align these settings for the deployment environment before relying on cross-site sessions.
+
+Check these points in the deployed browser's DevTools before changing infrastructure:
+
+1. `FRONTEND_URL` exactly equals the deployed frontend origin, including `https://` and no trailing path. It must match the origin sent by the browser.
+2. The frontend uses `credentials: 'include'` / `withCredentials: true` for login, refresh, and protected API calls.
+3. The Network response to `/login` contains two `Set-Cookie` headers, and the browser has stored both cookies under the **backend** domain.
+4. The request to `/refreshTokens` includes the refresh cookie. A frontend on a different site (for example `*.vercel.app` calling `*.onrender.com`) can be affected by browser third-party-cookie blocking. Hosting the frontend and API under the same site/custom parent domain is the most robust solution.
+5. The refresh call runs before the route guard redirects. The endpoint currently validates the refresh cookie directly and does not require an access-token cookie.
+
+For diagnosis, inspect the JSON result from `/refreshTokens`: `refreshTokenMissing` and `forbidden` identify different failure modes. Do not log raw tokens in production.
+
+## Production readiness
+
+The current repository is **not production-ready**. Address these items before exposing the service to untrusted traffic:
+
+- **Authorization:** `POST /edit-service` updates by service ID without checking ownership. API-key metrics endpoints also query by the supplied key ID without verifying that it belongs to the authenticated user. Add owner-scoped database queries to these operations.
+- **Outbound request restrictions:** `/sandbox` accepts caller-supplied HTTP and HTTPS URLs. Restrict destinations to approved hosts and block loopback, private, link-local, and cloud metadata addresses to prevent server-side request forgery (SSRF). Apply request timeouts and response-size limits.
+- **Authentication cookies:** Use consistent `secure`, `sameSite`, and path options across login, refresh, and logout, selected for the actual deployment. Add CSRF protection appropriate to the cookie-authenticated API.
+- **Rate limiting:** The configured IP limit is currently an extremely large value and does not enforce the comment's stated 20 requests per minute. Set a real limit and use a trusted proxy configuration for client IP handling.
+- **Startup and health:** MongoDB connection errors are logged without stopping startup, and `/health` does not check MongoDB or Redis readiness. Fail startup or expose dependency readiness separately.
+- **Log durability:** The worker removes queue entries from Redis before writing them to MongoDB. A database failure after dequeue can lose logs. Use a retryable/acknowledged queue flow before relying on these logs operationally.
+- **Container hardening:** Docker Compose exposes Redis without authentication, uses the mutable `redis:latest` tag, and does not wait for Redis health. Pin supported image versions and secure or isolate Redis. `keys.json` is ignored by Git but not by `.dockerignore`; exclude it from image builds if it contains credentials.
+- **Release checks:** `npm test` is a placeholder and no automated test suite is configured. Add tests for authorization, authentication, proxying, and dependency failures before release.
+
+The `/health` endpoint currently indicates that the HTTP process responds; it is not a readiness check for its database or cache dependencies.
+
+## API overview
 
 ### Authentication
 
 | Method | Endpoint | Description |
 | --- | --- | --- |
 | `POST` | `/register` | Create a user account. |
-| `POST` | `/login` | Authenticate a user and set access/refresh cookies. |
-| `POST` | `/logout` | Clear the authenticated user's session. |
-| `GET` | `/loginstatus` | Check whether a refresh token is present and valid. |
-| `GET` | `/userdata` | Return the authenticated user's username and email. |
+| `POST` | `/login` | Authenticate and set access/refresh cookies. |
+| `POST` | `/logout` | Clear the current user's session. |
+| `GET` | `/loginstatus` | Check whether the access token is valid. |
+| `POST` | `/refreshTokens` | Renew tokens using the refresh cookie. |
+| `GET` | `/userdata` | Return the authenticated username and email. |
 
-### Service Management
-
-| Method | Endpoint | Description |
-| --- | --- | --- |
-| `POST` | `/register-service` | Register an upstream service for the logged-in user. |
-| `POST` | `/edit-service` | Update service name, URL, or active state. |
-| `POST` | `/delete-service` | Delete a registered service. |
-| `GET` | `/services` | List services owned by the logged-in user. |
-
-### API Keys
+### Service management
 
 | Method | Endpoint | Description |
 | --- | --- | --- |
-| `POST` | `/create-api-key` | Create a new API key. The raw key is returned once. |
-| `POST` | `/revoke-api-key` | Mark an API key as inactive. |
-| `GET` | `/api-keys` | List the authenticated user's API keys. |
+| `POST` | `/register-service` | Register an upstream service. |
+| `POST` | `/edit-service` | Update a service. |
+| `POST` | `/delete-service` | Delete a service. |
+| `GET` | `/services` | List the current user's services. |
 
-### Gateway Proxy
+### API keys, logs, and metrics
 
 | Method | Endpoint | Description |
 | --- | --- | --- |
-| `ANY` | `/service/:service_name/*` | Proxy a request to a registered upstream service. Requires `x-api-key`. |
+| `POST` | `/create-api-key` | Create an API key; the raw key is returned once. |
+| `POST` | `/revoke-api-key` | Deactivate an API key. |
+| `GET` | `/api-keys` | List the current user's API keys. |
+| `GET` | `/userLogs` | Get recent user logs. |
+| `GET` | `/serviceLogs/:service_name` | Get service logs. |
+| `GET` | `/apikeyLogs/:apikeyId` | Get API-key logs. |
+| `GET` | `/metrics/user` | Get current user metrics. |
+| `GET` | `/metrics/userhourlyrequests` | Get today's hourly user requests. |
+| `GET` | `/metrics/service/:service_name` | Get current service metrics. |
+| `GET` | `/metrics/servicehourlyrequests/:service_name` | Get hourly service metrics. |
+| `GET` | `/metrics/servicedailymetrics/:service_name` | Get seven-day service metrics. |
+| `GET` | `/metrics/apikey/:apikeyId` | Get current API-key metrics. |
+| `GET` | `/metrics/apikeyhourlymetrics/:apikeyId` | Get hourly API-key metrics. |
+| `GET` | `/metrics/apikeydailymetrics/:apikeyId` | Get seven-day API-key metrics. |
 
-Example:
+### Gateway, sandbox, and health
+
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| `ANY` | `/service/:service_name/*` | Proxy to a registered service. Requires `x-api-key`. |
+| `POST` | `/sandbox` | Send a test HTTP request and store its history. |
+| `GET` | `/sandbox/recent-requests` | Get recent sandbox requests. |
+| `GET` | `/health` | Return API health, uptime, and timestamp. |
+
+For a registered `user-service` with URL `http://localhost:3001`, this request:
 
 ```bash
 curl http://localhost:3000/service/user-service/users \
   -H "x-api-key: YOUR_API_KEY"
 ```
 
-If `user-service` is registered with URL `http://localhost:3001`, the gateway forwards the request to:
+is forwarded to `http://localhost:3001/users`.
 
-```text
-http://localhost:3001/users
-```
+## Configuration
 
-### Logs and Metrics
-
-| Method | Endpoint | Description |
-| --- | --- | --- |
-| `GET` | `/userLogs` | Return recent logs for the authenticated user. |
-| `GET` | `/serviceLogs/:service_name` | Return recent logs for a service. |
-| `GET` | `/apikeyLogs/:apikeyId` | Return recent logs for an API key. |
-| `GET` | `/metrics/user` | Return current user metrics. |
-| `GET` | `/metrics/userhourlyrequests` | Return today's hourly request counts for the user. |
-| `GET` | `/metrics/service/:service_name` | Return current metrics for a service. |
-| `GET` | `/metrics/servicehourlyrequests/:service_name` | Return today's hourly service request, latency, and error data. |
-| `GET` | `/metrics/servicedailymetrics/:service_name` | Return seven-day service request, latency, and error data. |
-| `GET` | `/metrics/apikey/:apikeyId` | Return current metrics for an API key. |
-| `GET` | `/metrics/apikeyhourlymetrics/:apikeyId` | Return today's hourly API-key request, latency, and error data. |
-| `GET` | `/metrics/apikeydailymetrics/:apikeyId` | Return seven-day API-key request, latency, and error data. |
-
-### Sandbox and Health
-
-| Method | Endpoint | Description |
-| --- | --- | --- |
-| `POST` | `/sandbox` | Send a test HTTP request and store request history. |
-| `GET` | `/sandbox/recent-requests` | Return recent sandbox requests. |
-| `GET` | `/health` | Return gateway health, uptime, and timestamp. |
-
-## Environment Variables
-
-Create a `.env` file in the project root. The application expects these values:
+Create `.env` in the project root:
 
 ```env
 PORT=3000
 FRONTEND_URL=http://localhost:5173
 MONGO_URI=mongodb://localhost:27017/api-pulse
 REDIS_URL=redis://localhost:6379
-ACCESS_TOKEN_SECRET=replace_with_access_token_secret
-REFRESH_TOKEN_SECRET=replace_with_refresh_token_secret
-ACCESS_TOKEN_EXPIRY=1d
+ACCESS_TOKEN_SECRET=replace_with_a_long_random_secret
+REFRESH_TOKEN_SECRET=replace_with_a_different_long_random_secret
+ACCESS_TOKEN_EXPIRY=15m
 REFRESH_TOKEN_EXPIRY=10d
 ```
 
-When running with Docker Compose, Redis is provided by the `redis` service. In that case, use:
+When using Docker Compose, use `REDIS_URL=redis://redis:6379`. MongoDB is not included in `docker-compose.yml`; configure a reachable MongoDB instance.
 
-```env
-REDIS_URL=redis://redis:6379
-```
+## Run locally
 
-MongoDB is not included in the current `docker-compose.yml`, so `MONGO_URI` must point to a reachable MongoDB instance.
-
-## Getting Started
-
-### Prerequisites
-
-- Node.js 20+
-- MongoDB
-- Redis
-- npm
-
-### Local Development
-
-Install dependencies:
+Requirements: Node.js 20+, MongoDB, Redis, and npm.
 
 ```bash
 npm install
-```
-
-Start MongoDB and Redis, then run the gateway:
-
-```bash
 npm run dev
 ```
 
-The gateway runs on `http://localhost:3000` by default.
-
-### Production Start
+The API listens on `http://localhost:3000` by default. For a production-style start:
 
 ```bash
 npm start
 ```
 
-### Docker
-
-Build and start the backend with Redis:
+To run the API and Redis with Docker:
 
 ```bash
 docker compose up --build
 ```
 
-The backend container exposes port `3000`, and Redis exposes port `6379`.
+## Example upstream service
 
-## Example Upstream Service
-
-The repository includes a small sample service at:
-
-```text
-gateway-service/micro-services/user-service.js
-```
-
-It listens on port `3001` and exposes:
-
-- `GET /users`
-- `POST /create_user`
-
-You can run it in a separate terminal:
+Run the included example in a separate terminal:
 
 ```bash
 node gateway-service/micro-services/user-service.js
 ```
 
-Then register it through `/register-service` with:
+It listens on port `3001`. Register it with:
 
 ```json
 {
@@ -273,8 +252,7 @@ Then register it through `/register-service` with:
 
 ## Notes
 
-- API keys are generated as random values, hashed with SHA-256, and stored in MongoDB. The raw key is only returned when it is created.
-- The gateway expects client API requests to send the raw key in the `x-api-key` header.
-- Metrics are stored in Redis with hourly, daily, and global keys. Hourly metrics expire after one day, while daily/global metrics expire after seven days.
-- Request logs are first queued in Redis, then written to MongoDB by the background worker.
-- The project currently does not define an automated test suite; `npm test` is a placeholder script.
+- API keys are generated as random values, hashed with SHA-256, and stored in MongoDB. Keep the raw key when it is returned; it cannot be retrieved later.
+- Gateway requests must send the raw key in the `x-api-key` header.
+- Metrics are stored in Redis with hourly, daily, and global keys. Request logs are queued in Redis and written to MongoDB by the background worker.
+- `npm test` is currently a placeholder; no automated test suite is configured.

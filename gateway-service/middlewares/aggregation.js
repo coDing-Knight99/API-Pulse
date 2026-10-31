@@ -1,11 +1,10 @@
-import redis from '../Redis.js';
+import redis from '../db/Redis.js';
 import serviceauth from './serviceauth.js';
 
 const aggregation = (req, res, next) => {
 
     res.on("finish", async () => {
         try {
-            console.log("Aggregating metrics...\n\n");
             const serviceId = req.service?._id;
             const apikey = req.apiKey?._id;
             const now = new Date();
@@ -22,9 +21,9 @@ const aggregation = (req, res, next) => {
             const apikeyKeyDaily = `metrics:apikey:${apikey}:${date}`;
             const globalKeyHourly = `metrics:global:${date}:${hour}`;
             const globalKeyDaily = `metrics:global:${date}`;
-            console.log(`${req.startTime}\n\n`);
+            
             const latency = req.startTime ? Date.now() - req.startTime : 0;
-            console.log(`Request to service ${serviceId} with API key ${apikey} took ${latency} ms and returned status ${res.statusCode}`);
+           
             const pipeline = redis.pipeline();
             if(serviceId)
                 {
@@ -107,7 +106,7 @@ const aggregation = (req, res, next) => {
                 pipeline.hincrby(globalKeyHourly, "rateLimited", 1);
                 pipeline.hincrby(userKeyDaily, "rateLimited", 1);
                 pipeline.hincrby(globalKeyDaily, "rateLimited", 1);
-                console.log(`User ${req.userInfo?.user_id} was rate limited.`);
+                
                 pipeline.hincrby(userGlobal, "rateLimited", 1);
             }
             pipeline.hincrby(userKeyHourly, "latencyCount", 1);

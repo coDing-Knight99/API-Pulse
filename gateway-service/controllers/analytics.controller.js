@@ -1,4 +1,4 @@
-import redis from '../Redis.js';
+import redis from '../db/Redis.js';
 const userKeyHourly = (userId, date, hour) => `metrics:user:${userId}:${date}:${hour}`;
 const ServiceKeyHourly = (serviceId, date, hour) => `metrics:service:${serviceId}:${date}:${hour}`;
 const apikeyKeyHourly = (apikey, date, hour) => `metrics:apikey:${apikey}:${date}:${hour}`;

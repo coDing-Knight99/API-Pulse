@@ -2,23 +2,23 @@ import express from 'express';
 // import routes from './routes/routes.json' with { type: 'json' };
 import startWorker from './worker.js';
 import keyauth from './middlewares/keyauth.js';
-import {sendRequest,getRecentRequests}from './db/controllers/sandbox.controller.js';
-import User from './db/models/User.js';
+import {sendRequest,getRecentRequests}from './controllers/sandbox.controller.js';
+import User from './models/User.js';
 import Logger from './middlewares/Logger.js';
 import dotenv from 'dotenv';
-import verifyJWT from './db/middlewares/auth.middleware.js';
-import serviceauth from './db/middlewares/serviceauth.js';
-import { createApiKey, revokeApiKey, getApiKeys } from './db/controllers/api.controller.js';
-import { registerUser, loginUser, logoutUser, loginStatus, refreshTokens } from './db/controllers/user.controller.js';
+import verifyJWT from './middlewares/auth.middleware.js';
+import serviceauth from './middlewares/serviceauth.js';
+import { createApiKey, revokeApiKey, getApiKeys } from './controllers/api.controller.js';
+import { registerUser, loginUser, logoutUser, loginStatus, refreshTokens } from './controllers/user.controller.js';
 import  cookieParser from 'cookie-parser';
-import {registerService, deleteService, getServices, editService} from './db/controllers/microservice.controller.js';
-import Service from './db/models/Service.js';  
+import {registerService, deleteService, getServices, editService} from './controllers/microservice.controller.js';
+import Service from './models/Service.js';  
 import ipRateLimiter from './middlewares/ipRateLimiter.js';
 import apikeyRateLimiter from './middlewares/apikeyRateLimiter.js';
-import {LogController, getUserLogs,getServiceLogs, getApiKeyLogs} from './db/controllers/log.controller.js';
-import aggregation from './db/middlewares/aggregation.js';
-import { getKeyDailyRequests, getKeyHourlyRequests } from './db/controllers/analytics.controller.js';
-import {getserviceMetrics, getapikeyMetrics, getglobalMetrics, getuserMetrics, getHourlyRequests, getserviceHourlyRequests, getserviceDailyRequests } from './db/controllers/analytics.controller.js';
+import {LogController, getUserLogs,getServiceLogs, getApiKeyLogs} from './controllers/log.controller.js';
+import aggregation from './middlewares/aggregation.js';
+import { getKeyDailyRequests, getKeyHourlyRequests } from './controllers/analytics.controller.js';
+import {getserviceMetrics, getapikeyMetrics, getglobalMetrics, getuserMetrics, getHourlyRequests, getserviceHourlyRequests, getserviceDailyRequests } from './controllers/analytics.controller.js';
 
 dotenv.config();
 // import connectDB from './db/ConnectDB.jsx';
@@ -68,13 +68,13 @@ app.get('/sandbox/recent-requests', verifyJWT, getRecentRequests);
 app.get('/userdata', verifyJWT, (req, res) => {
     res.json({ username: req.user.username, email: req.user.email });
 });
-app.get('/refreshTokens',refreshTokens)
+app.post('/refreshTokens',refreshTokens)
 
 const proxyCache = new Map();
 app.use(
-    `/service/:service_name`,(req,res,next)=>{console.log("Service route accessed"); next()},aggregation,keyauth,serviceauth,ipRateLimiter,apikeyRateLimiter,LogController,
+    `/service/:service_name`,aggregation,keyauth,serviceauth,ipRateLimiter,apikeyRateLimiter,LogController,
     (req, res, next) => {
-    console.log(req.originalUrl);
+
 
     if (!req.service || !req.service.url) {
         return res.status(500).json({
@@ -97,17 +97,6 @@ app.use(
                     `/service/${req.params.service_name}`,
                     ""
                 ),
-            on: {
-                proxyReq: (proxyReq, req) => {
-                    console.log(
-                        "Proxying request to service:",
-                        req.service.service_name,
-                        "at URL:",
-                        req.service.url
-                    );
-                    console.log(`[Gateway] ${req.method} ${req.originalUrl}`);
-                }
-            }
         });
 
         proxyCache.set(req.service.url, proxy);

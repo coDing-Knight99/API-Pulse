@@ -1,6 +1,6 @@
 import fs from 'fs';
-import Service from '../db/models/Service.js';
-import Log from '../db/models/Log.js';
+import Service from '../models/Service.js';
+import Log from '../models/Log.js';
 // import routes from '../routes/routes.json' with { type: 'json' };
 const Logger = (req, res, next)=>{
     try{

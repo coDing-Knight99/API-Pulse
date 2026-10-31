@@ -1,5 +1,5 @@
 import redis from "./db/Redis.js"
-import Log from "./db/models/Log.js";
+import Log from "./models/Log.js";
 const BatchSize = 100;
 const Flush_Interval=10000; // 10 seconds
 const workernode = async()=>{
@@ -18,7 +18,7 @@ const workernode = async()=>{
         .map(logStr => JSON.parse(logStr));
         if(logs.length > 0){
             await Log.insertMany(logs,{ordered:false});
-            console.log("Worker flushed logs !!!!!!!!");
+
         }
     }catch(error){
         console.error("Worker Error failed to flush logs",error)
