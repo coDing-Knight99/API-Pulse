@@ -1,11 +1,6 @@
 import Redis from "ioredis";
 
-const redisUrl = process.env.REDIS_URL;
-const redisHostname = new URL(redisUrl).hostname;
-
-const redis = new Redis(redisUrl, {
-    tls: { servername: redisHostname },
-});
+const redis = new Redis(process.env.REDIS_URL);
 
 redis.on("connect", () => {
     console.log("Redis connected");
