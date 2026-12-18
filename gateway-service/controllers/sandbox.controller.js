@@ -2,7 +2,6 @@ import axios from 'axios';
 import RequestHistory from '../models/RequestHistory.js';
 const sendRequest = async(req, res) =>{
     try{
-        console.log("Received request in sandbox controller:", req.body);
         const { method, url, body, headers, queryParams } = req.body;
         if(url.startsWith('http://') || url.startsWith('https://')){
             const alreadySaved = await RequestHistory.findOne({
@@ -34,7 +33,6 @@ const sendRequest = async(req, res) =>{
             });
             await requestHistory.save();
         }
-        console.log("Response from sandbox request:", response.data);
             return res.status(response.status).send({data:response.data,latency:latency});
         }
         else
@@ -51,9 +49,6 @@ const sendRequest = async(req, res) =>{
         error: error.message
     });
 }
-    finally{
-        console.log(res);
-    }
 }
 
 const getRecentRequests = async (req,res ) =>{
