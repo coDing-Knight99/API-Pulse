@@ -1,34 +1,106 @@
-import redis from "./db/Redis.js"
-import Log from "./models/Log.js";
-const BatchSize = 100;
-const Flush_Interval=10000; // 10 seconds
-const workernode = async()=>{
-    try{
-        const qlen=await redis.llen("queue:logs");
-        if(qlen===0) return;
-        const len=Math.min(qlen,BatchSize);
-        const pipeline = redis.pipeline();
-        for(let i=0;i<len;i++){
-            pipeline.rpop("queue:logs");
-        }
-        const results=await pipeline.exec();
-        const logs = results
-        .map(([err, res]) => res)
-        .filter(Boolean)
-        .map(logStr => JSON.parse(logStr));
-        if(logs.length > 0){
-            await Log.insertMany(logs,{ordered:false});
+import crypto from 'crypto';
+import redis from './db/Redis.js';
+import Log from './models/Log.js';
 
-        }
-    }catch(error){
-        console.error("Worker Error failed to flush logs",error)
+const STREAM = 'queue:logs:stream';
+const LEGACY_LIST = 'queue:logs';
+const GROUP = 'log-workers';
+const BATCH_SIZE = 100;
+const CLAIM_IDLE_MS = 60_000;
+const POLL_BLOCK_MS = 5_000;
+const CONSUMER = `${process.env.HOSTNAME || 'worker'}-${process.pid}-${crypto.randomUUID()}`;
+
+let stopping = false;
+let running = false;
+
+async function ensureGroup() {
+    try {
+        await redis.xgroup('CREATE', STREAM, GROUP, '0', 'MKSTREAM');
+    } catch (error) {
+        if (!String(error.message).includes('BUSYGROUP')) throw error;
     }
 }
 
-const startWorker = ()=>{
-    setInterval(async()=>{
-        await workernode();
-    },Flush_Interval);
+async function migrateLegacyBatch() {
+    const migrated = await redis.eval(`
+        local moved = 0
+        for i = 1, 100 do
+          local payload = redis.call('RPOP', KEYS[1])
+          if not payload then break end
+          redis.call('XADD', KEYS[2], '*', 'payload', payload)
+          moved = moved + 1
+        end
+        return moved
+    `, 2, LEGACY_LIST, STREAM);
+    return Number(migrated);
 }
 
-export default startWorker;
+function decodeEntries(entries) {
+    return entries.map(([id, fields]) => {
+        const payloadIndex = fields.indexOf('payload');
+        if (payloadIndex < 0) throw new Error(`Stream entry ${id} has no payload`);
+        return { id, log: JSON.parse(fields[payloadIndex + 1]) };
+    });
+}
+
+async function persistAndAck(entries) {
+    if (!entries.length) return;
+    const decoded = decodeEntries(entries);
+    await Log.bulkWrite(decoded.map(({ log }) => ({
+        updateOne: {
+            filter: { request_id: log.request_id },
+            update: { $setOnInsert: log },
+            upsert: true,
+        },
+    })), { ordered: false });
+    await redis.xack(STREAM, GROUP, ...decoded.map(({ id }) => id));
+}
+
+async function reclaimPending() {
+    const result = await redis.xautoclaim(
+        STREAM, GROUP, CONSUMER, CLAIM_IDLE_MS, '0-0', 'COUNT', BATCH_SIZE
+    );
+    const entries = result?.[1] || [];
+    if (entries.length) await persistAndAck(entries);
+}
+
+async function readNew() {
+    const result = await redis.xreadgroup(
+        'GROUP', GROUP, CONSUMER,
+        'COUNT', BATCH_SIZE,
+        'BLOCK', POLL_BLOCK_MS,
+        'STREAMS', STREAM, '>'
+    );
+    const entries = result?.flatMap(([, messages]) => messages) || [];
+    if (entries.length) await persistAndAck(entries);
+}
+
+async function runWorker() {
+    if (running) return;
+    running = true;
+    try {
+        await ensureGroup();
+        while (!stopping) {
+            try {
+                await migrateLegacyBatch();
+                await reclaimPending();
+                await readNew();
+            } catch (error) {
+                console.error('Log worker cycle failed; pending entries will be retried:', error);
+                await new Promise(resolve => setTimeout(resolve, 2000));
+            }
+        }
+    } finally {
+        running = false;
+    }
+}
+
+export default function startWorker() {
+    runWorker().catch(error => {
+        console.error('Log worker stopped unexpectedly:', error);
+    });
+    return async () => {
+        stopping = true;
+        while (running) await new Promise(resolve => setTimeout(resolve, 50));
+    };
+}

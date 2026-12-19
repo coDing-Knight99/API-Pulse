@@ -14,5 +14,6 @@ const logSchema = new mongoose.Schema({
     tier: { type: String, required: true },
     rateLimited: { type: Boolean }
 });
+logSchema.index({ request_id: 1 }, { unique: true });
 const Log = mongoose.model('Log', logSchema);
 export default Log;

@@ -9,7 +9,6 @@ const apikeyKeyDaily = (apikey, date) => `metrics:apikey:${apikey}:${date}`;
 const globalKeyDaily = (date) => `metrics:global:${date}`;
 const getserviceMetrics = async (req, res) => {
     try {
-        console.log("Getting service metrics...");
         const serviceId=req.service?._id;
         const now = new Date();
         const date = now.toISOString().split('T')[0];
@@ -31,7 +30,6 @@ const getserviceMetrics = async (req, res) => {
         serviceGlobal.avglatency = serviceGlobal.latencyCount > 0 ? (serviceGlobal.latency || 0) / serviceGlobal.latencyCount : 0;
         res.status(200).json({ serviceMetricsHourly, serviceMetricsDaily, serviceGlobal });
     } catch (error) {
-        console.error("Error in getserviceMetrics:", error);
         return res.status(500).json({ error: 'Internal Server Error' });
     }
 };
@@ -59,7 +57,6 @@ const getapikeyMetrics = async (req, res) => {
         apikeyGlobal.avglatency = apikeyGlobal.latencyCount > 0 ? (apikeyGlobal.latency || 0) / apikeyGlobal.latencyCount : 0;
         res.status(200).json({ apikeyMetricsHourly, apikeyMetricsDaily, apikeyGlobal });
     } catch (error) {
-        console.error("Error in getapikeyMetrics:", error);
         return res.status(500).json({ error: 'Internal Server Error' });
     }
 };
@@ -81,19 +78,16 @@ const getglobalMetrics = async (req, res) => {
         globalMetricsDaily.avglatency = globalMetricsDaily.latencyCount > 0 ? (globalMetricsDaily.latency || 0) / globalMetricsDaily.latencyCount : 0;
         res.status(200).json({ globalMetricsHourly, globalMetricsDaily });
     } catch (error) {
-        console.error("Error in getglobalMetrics:", error);
         return res.status(500).json({ error: 'Internal Server Error' });
     }
 };
 
 const getuserMetrics = async (req, res) => {
     try {
-        console.log("Getting user metrics...");
         const now = new Date();
         const date = now.toISOString().split('T')[0];
         const hour = String(now.getUTCHours()).padStart(2, '0');
         const userId = req.user._id;
-        console.log(`Fetching metrics for user ${userId} on ${date} at hour ${hour}`);
         const userMetricsHourly = await redis.hgetall(userKeyHourly(userId, date, hour));
         const userMetricsDaily = await redis.hgetall(userKeyDaily(userId, date));
         const userGlobal = await redis.hgetall(`metrics:user:${userId}`);
@@ -112,7 +106,6 @@ const getuserMetrics = async (req, res) => {
 
         res.status(200).json({ userMetricsHourly, userMetricsDaily, userGlobal });
     } catch (error) {
-        console.error("Error in getuserMetrics:", error);
         return res.status(500).json({ error: 'Internal Server Error' });
     }
 };
@@ -150,8 +143,6 @@ const getHourlyRequests = async (req, res) => {
 
 const getserviceHourlyRequests = async (req, res) => {
     try {
-        console.log("Hourly requests");
-        console.log(req.service);
         const serviceId = req.service._id;
 
         const now = new Date();
@@ -193,7 +184,6 @@ const getserviceHourlyRequests = async (req, res) => {
 const getserviceDailyRequests = async ( req,res )=>{
     const now= new Date();
     try{
-        console.log("Daily requests");
         const serviceId = req.service._id;
         const dailyRequests = [];
         const dailyLatency = [];
@@ -204,7 +194,6 @@ const getserviceDailyRequests = async ( req,res )=>{
             const d = dt.toISOString().split("T")[0];
             const key = ServiceKeyDaily(serviceId,d);
             const metrics = await redis.hgetall(key);
-            console.log(metrics);
             dailyRequests.push({
                 day: d,
                 requests: Number(metrics.requests || 0)

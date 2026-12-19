@@ -15,7 +15,7 @@ const LogController = async(req,res,next)=>{
         try{
             const responseTime = Date.now() - req.startTime;
             const statusCode = res.statusCode;
-            const queueKey = "queue:logs"
+            const queueKey = "queue:logs:stream"
             const logEntry = {
                 request_id: request_id,
                 user_id: req.userInfo.user_id || 'anonymous',
@@ -30,9 +30,7 @@ const LogController = async(req,res,next)=>{
                 tier: tier,    
                 rateLimited: req.rateLimited || false
             };
-            await redis.lpush(queueKey,JSON.stringify(logEntry)).catch((err)=>{
-                console.error("Error pushing log to queue",err);
-            })
+            await redis.xadd(queueKey, '*', 'payload', JSON.stringify(logEntry));
         }
         catch(error){
             console.error("Error in log controller:", error);
