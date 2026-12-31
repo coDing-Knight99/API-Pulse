@@ -13,12 +13,12 @@ import { registerUser, loginUser, logoutUser, loginStatus, refreshTokens } from 
 import  cookieParser from 'cookie-parser';
 import {registerService, deleteService, getServices, editService} from './controllers/microservice.controller.js';
 import Service from './models/Service.js';  
-import ipRateLimiter from './middlewares/ipRateLimiter.js';
-import apikeyRateLimiter from './middlewares/apikeyRateLimiter.js';
+import tokenBucketMiddleware from './middlewares/tokenBucket.js';
 import {LogController, getUserLogs,getServiceLogs, getApiKeyLogs} from './controllers/log.controller.js';
 import aggregation from './middlewares/aggregation.js';
 import { getKeyDailyRequests, getKeyHourlyRequests } from './controllers/analytics.controller.js';
 import {getserviceMetrics, getapikeyMetrics, getglobalMetrics, getuserMetrics, getHourlyRequests, getserviceHourlyRequests, getserviceDailyRequests } from './controllers/analytics.controller.js';
+import {fixRequestBody }from 'http-proxy-middleware';
 
 dotenv.config();
 // import connectDB from './db/ConnectDB.jsx';
@@ -61,7 +61,8 @@ app.get('/apikeyLogs/:apikeyId',verifyJWT,getApiKeyLogs);
 app.get('/metrics/servicedailymetrics/:service_name',verifyJWT,serviceauth,getserviceDailyRequests);
 app.get('/metrics/apikeydailymetrics/:apikeyId',verifyJWT,getKeyDailyRequests);
 app.get('/metrics/apikeyhourlymetrics/:apikeyId',verifyJWT,getKeyHourlyRequests);
-app.post('/sandbox',(req,res,next)=>{console.log("Sandbox request received");
+app.post('/sandbox',(req,res,next)=>{
+    console.log("Received request to /sandbox:", req.body);
     next();
 }, verifyJWT, sendRequest);
 app.get('/sandbox/recent-requests', verifyJWT, getRecentRequests);
@@ -72,7 +73,7 @@ app.post('/refreshTokens',refreshTokens)
 
 const proxyCache = new Map();
 app.use(
-    `/service/:service_name`,aggregation,keyauth,serviceauth,ipRateLimiter,apikeyRateLimiter,LogController,
+    `/service/:service_name`, keyauth, serviceauth, aggregation, tokenBucketMiddleware,LogController,
     (req, res, next) => {
 
 
@@ -94,9 +95,10 @@ app.use(
             ignorePath: false,
             pathRewrite: (path, req) =>
                 req.originalUrl.replace(
-                    `/service/${req.params.service_name}`,
+                    `/service/${req.params.service_name}`,  
                     ""
                 ),
+            on: { proxyReq: fixRequestBody },
         });
 
         proxyCache.set(req.service.url, proxy);

@@ -4,8 +4,7 @@ const apiKeySchema = new mongoose.Schema({
     name: { type: String, required: true },
     tier: { type: String, enum: ['Starter', 'Pro', 'Enterprise'], required: true },
     isActive: { type: Boolean, default: true },
-    user_id: { type: String, required: true },
-    requestsCount: { type: Number, default: 0 },
+    user_id: { type: String, required: true },  
     createDate: { type: Date, default: Date.now }
 },{ timestamps: true });
 const ApiKey = mongoose.model('apikey', apiKeySchema);

@@ -9,7 +9,7 @@ try {
 
     if (!token) {
         console.log(1);
-        res.status(401).json({ message: "Access token missing" });
+        return res.status(401).json({ message: "Access token missing" });
     }
 
     // console.log("Verifying token...");
@@ -22,7 +22,7 @@ try {
 
     if (!user) {
         // console.log(2);
-        res.status(401).json({ message: "Invalid Access Token" });
+        return res.status(401).json({ message: "Invalid Access Token" });
     }
 
     req.user = user;

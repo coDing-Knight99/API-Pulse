@@ -10,19 +10,26 @@ const CLAIM_IDLE_MS = 60_000;
 const POLL_BLOCK_MS = 5_000;
 const CONSUMER = `${process.env.HOSTNAME || 'worker'}-${process.pid}-${crypto.randomUUID()}`;
 
+const workerRedis = redis.duplicate();
+workerRedis.on('error', (err) => {
+    console.error('Worker Redis error:', err);
+});
+
+  
+
 let stopping = false;
 let running = false;
 
 async function ensureGroup() {
     try {
-        await redis.xgroup('CREATE', STREAM, GROUP, '0', 'MKSTREAM');
+        await workerRedis.xgroup('CREATE', STREAM, GROUP, '0', 'MKSTREAM');
     } catch (error) {
         if (!String(error.message).includes('BUSYGROUP')) throw error;
     }
 }
 
 async function migrateLegacyBatch() {
-    const migrated = await redis.eval(`
+    const migrated = await workerRedis.eval(`
         local moved = 0
         for i = 1, 100 do
           local payload = redis.call('RPOP', KEYS[1])
@@ -53,11 +60,11 @@ async function persistAndAck(entries) {
             upsert: true,
         },
     })), { ordered: false });
-    await redis.xack(STREAM, GROUP, ...decoded.map(({ id }) => id));
+    await workerRedis.xack(STREAM, GROUP, ...decoded.map(({ id }) => id));
 }
 
 async function reclaimPending() {
-    const result = await redis.xautoclaim(
+    const result = await workerRedis.xautoclaim(
         STREAM, GROUP, CONSUMER, CLAIM_IDLE_MS, '0-0', 'COUNT', BATCH_SIZE
     );
     const entries = result?.[1] || [];
@@ -65,7 +72,7 @@ async function reclaimPending() {
 }
 
 async function readNew() {
-    const result = await redis.xreadgroup(
+    const result = await workerRedis.xreadgroup(
         'GROUP', GROUP, CONSUMER,
         'COUNT', BATCH_SIZE,
         'BLOCK', POLL_BLOCK_MS,
@@ -80,9 +87,11 @@ async function runWorker() {
     running = true;
     try {
         await ensureGroup();
+        while((await migrateLegacyBatch()) > 0 && !stopping) {
+            // Continue migrating legacy entries until none are left or stopping is requested
+        }
         while (!stopping) {
             try {
-                await migrateLegacyBatch();
                 await reclaimPending();
                 await readNew();
             } catch (error) {
@@ -101,6 +110,7 @@ export default function startWorker() {
     });
     return async () => {
         stopping = true;
+        await workerRedis.quit();
         while (running) await new Promise(resolve => setTimeout(resolve, 50));
     };
 }

@@ -17,10 +17,11 @@ const sendRequest = async(req, res) =>{
             const response = await axios({
                 method,
                 url,
-                body,
+                data: body,
+                params: queryParams,
                 headers
             });
-            const latency = Date.now() - startTime;;
+            const latency = Date.now() - startTime;
             if(!alreadySaved){
             const requestHistory = new RequestHistory({
                 userId: req.user.id,

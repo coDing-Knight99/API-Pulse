@@ -9,8 +9,8 @@ API-Pulse is a Node.js API gateway and API-management backend. Authenticated use
 - User-owned upstream service registration and management
 - API-key creation, listing, and revocation
 - Gateway proxying for registered services
-- IP- and API-key-based rate limiting with Redis
-- Redis-backed request metrics and request-log queue
+- Atomic Redis token-bucket rate limiting by client IP and API-key tier
+- Redis-backed request metrics and a retryable request-log stream
 - MongoDB persistence for users, services, API keys, logs, and sandbox history
 - Sandbox HTTP-request endpoint and health check
 - Docker support for the API and Redis
@@ -54,7 +54,7 @@ flowchart LR
 API-Pulse/
 ├── gateway-service/
 │   ├── index.js                       # Express app, routes, CORS, gateway proxy
-│   ├── worker.js                      # Flushes Redis log queue to MongoDB
+│   ├── worker.js                      # Persists Redis Stream entries to MongoDB
 │   ├── controllers/
 │   │   ├── analytics.controller.js    # Metrics endpoints
 │   │   ├── api.controller.js          # API-key endpoints
@@ -70,8 +70,8 @@ API-Pulse/
 │   │   ├── aggregation.js             # Request metrics collection
 │   │   ├── keyauth.js                 # API-key validation
 │   │   ├── serviceauth.js             # Service ownership validation
-│   │   ├── ipRateLimiter.js
-│   │   ├── apikeyRateLimiter.js
+│   │   ├── ipRateLimiter.js            # IP token bucket
+│   │   ├── apikeyRateLimiter.js        # Tier token buckets
 │   │   └── Logger.js
 │   ├── models/                        # Mongoose models
 │   ├── micro-services/user-service.js # Example upstream service
@@ -128,9 +128,9 @@ The current repository is **not production-ready**. Address these items before e
 - **Authorization:** `POST /edit-service` updates by service ID without checking ownership. API-key metrics endpoints also query by the supplied key ID without verifying that it belongs to the authenticated user. Add owner-scoped database queries to these operations.
 - **Outbound request restrictions:** `/sandbox` accepts caller-supplied HTTP and HTTPS URLs. Restrict destinations to approved hosts and block loopback, private, link-local, and cloud metadata addresses to prevent server-side request forgery (SSRF). Apply request timeouts and response-size limits.
 - **Authentication cookies:** Use consistent `secure`, `sameSite`, and path options across login, refresh, and logout, selected for the actual deployment. Add CSRF protection appropriate to the cookie-authenticated API.
-- **Rate limiting:** The configured IP limit is currently an extremely large value and does not enforce the comment's stated 20 requests per minute. Set a real limit and use a trusted proxy configuration for client IP handling.
+- **Rate limiting:** Gateway limits now use atomic Redis token buckets. The default IP bucket has capacity 20 and refills at 20 tokens per minute. API-key buckets are Starter 60/minute, Pro 300/minute, and Enterprise 1,000/minute, with the same capacity as each minute's refill allowance. Tune these defaults against real traffic and upstream capacity. IP capacity and refill can be overridden with `IP_RATE_LIMIT_CAPACITY` and `IP_RATE_LIMIT_REFILL_PER_SECOND`. Exhausted buckets return `429`; Redis failures fail closed with `503`.
 - **Startup and health:** MongoDB connection errors are logged without stopping startup, and `/health` does not check MongoDB or Redis readiness. Fail startup or expose dependency readiness separately.
-- **Log durability:** The worker removes queue entries from Redis before writing them to MongoDB. A database failure after dequeue can lose logs. Use a retryable/acknowledged queue flow before relying on these logs operationally.
+- **Log durability:** Request logs use the `queue:logs:stream` Redis Stream and a consumer group. The worker acknowledges entries only after MongoDB writes succeed, reclaims pending entries idle for 60 seconds, and upserts by `request_id` to make retries safe. A unique MongoDB index enforces that ID. Existing documents with duplicate `request_id` values must be cleaned up before the index can be created. Entries left in the former `queue:logs` list are migrated to the stream in batches. Redis persistence and backups still matter: a Redis data loss can lose queued entries.
 - **Container hardening:** Docker Compose exposes Redis without authentication, uses the mutable `redis:latest` tag, and does not wait for Redis health. Pin supported image versions and secure or isolate Redis. `keys.json` is ignored by Git but not by `.dockerignore`; exclude it from image builds if it contains credentials.
 - **Release checks:** `npm test` is a placeholder and no automated test suite is configured. Add tests for authorization, authentication, proxying, and dependency failures before release.
 
@@ -210,7 +210,7 @@ ACCESS_TOKEN_EXPIRY=15m
 REFRESH_TOKEN_EXPIRY=10d
 ```
 
-When using Docker Compose, use `REDIS_URL=redis://redis:6379`. MongoDB is not included in `docker-compose.yml`; configure a reachable MongoDB instance.
+When using Docker Compose, use `REDIS_URL=redis://redis:6379`. For a TLS Redis provider such as Layerbase, use the provider's `rediss://` connection string and set the TLS SNI server name to the Redis hostname in the ioredis options. Never commit connection credentials. MongoDB is not included in `docker-compose.yml`; configure a reachable MongoDB instance.
 
 ## Run locally
 
@@ -255,4 +255,6 @@ It listens on port `3001`. Register it with:
 - API keys are generated as random values, hashed with SHA-256, and stored in MongoDB. Keep the raw key when it is returned; it cannot be retrieved later.
 - Gateway requests must send the raw key in the `x-api-key` header.
 - Metrics are stored in Redis with hourly, daily, and global keys. Request logs are queued in Redis and written to MongoDB by the background worker.
+- Token bucket updates run in Redis atomically, so concurrent requests and multiple gateway instances share the same quota state. Rate-limit rejections include `Retry-After`.
+- The log worker writes stream entries to MongoDB before acknowledging them. Retried writes are deduplicated using each log's `request_id`; this is log-write idempotency and does not make upstream API requests idempotent.
 - `npm test` is currently a placeholder; no automated test suite is configured.
