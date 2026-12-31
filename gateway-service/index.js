@@ -61,10 +61,7 @@ app.get('/apikeyLogs/:apikeyId',verifyJWT,getApiKeyLogs);
 app.get('/metrics/servicedailymetrics/:service_name',verifyJWT,serviceauth,getserviceDailyRequests);
 app.get('/metrics/apikeydailymetrics/:apikeyId',verifyJWT,getKeyDailyRequests);
 app.get('/metrics/apikeyhourlymetrics/:apikeyId',verifyJWT,getKeyHourlyRequests);
-app.post('/sandbox',(req,res,next)=>{
-    console.log("Received request to /sandbox:", req.body);
-    next();
-}, verifyJWT, sendRequest);
+app.post('/sandbox', verifyJWT, sendRequest);
 app.get('/sandbox/recent-requests', verifyJWT, getRecentRequests);
 app.get('/userdata', verifyJWT, (req, res) => {
     res.json({ username: req.user.username, email: req.user.email });
